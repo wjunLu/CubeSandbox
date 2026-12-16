@@ -33,7 +33,7 @@ jobs:
           uname -a
           nproc
           free -g | head -2
-          grep -m1 "model name\|model :" /proc/cpuinfo || grep -m1 -i model /proc/cpuinfo
+          (grep -m1 "model name" /proc/cpuinfo || lscpu | grep -m1 -E "Model name|Model:") || true
 
       - name: KVM availability
         run: |
@@ -52,6 +52,23 @@ jobs:
             grep -m1 Features /proc/cpuinfo | tr ' ' '\n' | grep -E "^(el2|aarch64)$" || true
           else
             grep -m1 -o -E "vmx|svm" /proc/cpuinfo || echo "no vmx/svm flag"
+          fi
+
+      - name: KVM functional smoke (create one VM, then stop)
+        run: |
+          sudo apt-get install -qq -y qemu-system-arm qemu-system-x86 >/dev/null 2>&1 || true
+          QEMU=$(command -v qemu-system-aarch64 || command -v qemu-system-x86_64)
+          echo "using: $QEMU"
+          "$QEMU" -machine virt -accel kvm -cpu host -m 128 -display none -serial none -S &
+          PID=$!
+          sleep 3
+          if kill -0 $PID 2>/dev/null; then
+            echo "KVM SMOKE: PASS (qemu with accel=kvm stayed alive)"
+            sudo kill $PID 2>/dev/null
+            wait $PID 2>/dev/null || true
+          else
+            wait $PID
+            echo "KVM SMOKE: FAIL (qemu exited rc=$?)"
           fi
 
       - name: Integration asset URL liveness (from this runner's network)
