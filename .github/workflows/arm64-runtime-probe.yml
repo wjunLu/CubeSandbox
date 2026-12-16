@@ -1,0 +1,67 @@
+name: ARM64 runtime probe
+
+# Throwaway experiment: establish whether GitHub-hosted arm64 runners expose
+# /dev/kvm (the x86 lane has always relied on it), and whether the aarch64
+# integration-test asset URLs are still reachable. Runs on the fork only.
+
+on:
+  push:
+    branches: [ci/arm64-runtime-probe]
+    paths:
+      - '.github/workflows/arm64-runtime-probe.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: arm64-runtime-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+          - runner: ubuntu-latest
+            arch: amd64
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Host facts
+        run: |
+          uname -a
+          nproc
+          free -g | head -2
+          grep -m1 "model name\|model :" /proc/cpuinfo || grep -m1 -i model /proc/cpuinfo
+
+      - name: KVM availability
+        run: |
+          echo "--- /dev/kvm ---"
+          ls -l /dev/kvm 2>&1 || echo "NO /dev/kvm"
+          echo "--- kvm module state ---"
+          lsmod | grep -i kvm || echo "kvm module not loaded"
+          echo "--- modprobe attempt ---"
+          sudo modprobe kvm 2>&1 || true
+          lsmod | grep -i kvm || true
+          echo "--- kvm-ok ---"
+          (sudo apt-get update -qq && sudo apt-get install -qq -y cpu-checker) >/dev/null 2>&1 || true
+          sudo kvm-ok 2>&1 || true
+          echo "--- cpu virtualization flags ---"
+          if [ "$(uname -m)" = "aarch64" ]; then
+            grep -m1 Features /proc/cpuinfo | tr ' ' '\n' | grep -E "^(el2|aarch64)$" || true
+          else
+            grep -m1 -o -E "vmx|svm" /proc/cpuinfo || echo "no vmx/svm flag"
+          fi
+
+      - name: Integration asset URL liveness (from this runner's network)
+        run: |
+          for u in \
+            bionic-server-cloudimg-arm64.img \
+            focal-server-cloudimg-arm64-custom-20210929-0.raw \
+            jammy-server-cloudimg-arm64-custom-20220329-0.raw; do
+            code=$(curl -sI -o /dev/null -w "%{http_code}" --max-time 20 "https://cloud-hypervisor.azureedge.net/$u" || echo ERR)
+            echo "azureedge $u -> $code"
+          done
+          code=$(curl -sI -o /dev/null -w "%{http_code}" --max-time 20 "http://dl-cdn.alpinelinux.org/alpine/v3.11/releases/aarch64/alpine-minirootfs-3.11.3-aarch64.tar.gz" || echo ERR)
+          echo "alpine minirootfs -> $code"
