@@ -1,0 +1,24 @@
+name: ARM runner KVM check
+
+on: workflow_dispatch
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: KVM availability probe
+        run: |
+          set -x
+          uname -m
+          ls -la /dev/kvm || echo "no /dev/kvm"
+          lsmod | grep -i kvm || echo "no kvm module loaded"
+          sudo dmesg | grep -iE "kvm|hyperv" | head -5 || true
+          python3 - << 'EOF'
+          import fcntl, os
+          try:
+              fd = os.open("/dev/kvm", os.O_RDWR)
+              ver = fcntl.ioctl(fd, 0xAE01, 0)  # KVM_GET_API_VERSION
+              print("KVM_OK api_version=%d" % ver)
+          except Exception as e:
+              print("KVM_FAIL: %r" % e)
+          EOF
